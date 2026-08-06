@@ -1,0 +1,3 @@
+trafilatura[all]
+flask
+gunicorn
