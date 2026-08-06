@@ -1,3 +1,4 @@
 trafilatura[all]
 flask
 gunicorn
+requests

@@ -37,16 +37,25 @@ def strip_wrapper(html):
     return html.strip()
 
 
+def resolve_gnews(url):
+    """Convert Google News RSS article URL to the canonical articles URL.
+    /rss/articles/CBMi... serves the Google News page; /articles/CBMi... redirects."""
+    return re.sub(r'news\.google\.com/rss/articles/', 'news.google.com/articles/', url)
+
+
 def fetch_url(url):
-    """Fetch URL with browser headers, following redirects (handles Google News etc.)."""
+    """Fetch URL with browser headers, following redirects."""
+    # Google News RSS URLs need the /rss/ prefix stripped to get the HTTP redirect.
+    fetch_url_str = resolve_gnews(url)
     try:
         session = requests.Session()
-        r = session.get(url, headers=BROWSER_HEADERS, allow_redirects=True, timeout=20)
+        r = session.get(fetch_url_str, headers=BROWSER_HEADERS,
+                        allow_redirects=True, timeout=20)
         if r.status_code == 200 and r.text:
             return r.url, r.text
     except Exception:
         pass
-    # Fallback to trafilatura's own fetcher
+    # Fallback to trafilatura's own fetcher with the original URL
     downloaded = trafilatura.fetch_url(url)
     return url, downloaded
 
