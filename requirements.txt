@@ -2,3 +2,4 @@ trafilatura[all]
 flask
 gunicorn
 requests
+googlenewsdecoder

@@ -3,22 +3,13 @@ import re
 import requests
 import trafilatura
 from flask import Flask, request, jsonify
+from googlenewsdecoder import new_decoderv1
 
 app = Flask(__name__)
 API_KEY = os.environ.get('API_KEY', '')
 
-BROWSER_HEADERS = {
-    'User-Agent': (
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-        'AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/120.0.0.0 Safari/537.36'
-    ),
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.5',
-    'Accept-Encoding': 'gzip, deflate, br',
-    'DNT': '1',
-    'Connection': 'keep-alive',
-    'Upgrade-Insecure-Requests': '1',
+SCRAPE_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
 }
 
 
@@ -29,7 +20,6 @@ def authorized():
 
 
 def strip_wrapper(html):
-    """Remove the <html><body> wrapper Trafilatura adds to html output."""
     if not html:
         return html
     html = re.sub(r'^\s*<html[^>]*>\s*<body[^>]*>\s*', '', html, flags=re.IGNORECASE)
@@ -37,27 +27,28 @@ def strip_wrapper(html):
     return html.strip()
 
 
-def resolve_gnews(url):
-    """Convert Google News RSS article URL to the canonical articles URL.
-    /rss/articles/CBMi... serves the Google News page; /articles/CBMi... redirects."""
-    return re.sub(r'news\.google\.com/rss/articles/', 'news.google.com/articles/', url)
+def resolve_url(url):
+    """Decode Google News redirect URLs to real article URLs."""
+    if 'news.google.com' in url:
+        try:
+            result = new_decoderv1(url)
+            if result.get('status') == True:
+                return result['decoded_url']
+        except Exception:
+            pass
+    return url
 
 
 def fetch_url(url):
-    """Fetch URL with browser headers, following redirects."""
-    # Google News RSS URLs need the /rss/ prefix stripped to get the HTTP redirect.
-    fetch_url_str = resolve_gnews(url)
+    """Fetch with Googlebot UA, following redirects. Returns (final_url, html)."""
+    real_url = resolve_url(url)
     try:
-        session = requests.Session()
-        r = session.get(fetch_url_str, headers=BROWSER_HEADERS,
-                        allow_redirects=True, timeout=20)
-        if r.status_code == 200 and r.text:
-            return r.url, r.text
+        resp = requests.get(real_url, timeout=15, headers=SCRAPE_HEADERS, allow_redirects=True)
+        if resp.status_code == 200 and resp.text:
+            return resp.url, resp.text
     except Exception:
         pass
-    # Fallback to trafilatura's own fetcher with the original URL
-    downloaded = trafilatura.fetch_url(url)
-    return url, downloaded
+    return real_url, None
 
 
 @app.route('/health')
@@ -87,28 +78,42 @@ def extract():
                 return jsonify({'ok': False, 'content': '', 'title': '',
                                 'error': 'could not fetch URL'})
 
-        content = trafilatura.extract(
+        text = trafilatura.extract(
             downloaded,
-            url=real_url or None,
-            include_formatting=True,
-            include_links=False,
-            output_format='html',
-            favor_precision=True,
+            include_comments=False,
+            include_tables=False,
             no_fallback=False,
         )
 
-        content = strip_wrapper(content or '')
+        # Also try HTML output for richer formatting if plain text is short
+        if not text or len(text) < 200:
+            html_content = trafilatura.extract(
+                downloaded,
+                url=real_url or None,
+                include_formatting=True,
+                include_links=False,
+                output_format='html',
+                favor_precision=True,
+                no_fallback=False,
+            )
+            html_content = strip_wrapper(html_content or '')
+            if html_content:
+                return jsonify({'ok': True, 'content': html_content, 'title': ''})
+
+        if not text:
+            return jsonify({'ok': False, 'content': '', 'title': '',
+                            'error': 'no content extracted'})
+
+        # Wrap plain text paragraphs in <p> tags for WordPress
+        paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
+        content = '\n'.join('<p>' + p.replace('\n', ' ') + '</p>' for p in paragraphs)
 
         title = ''
         if not html_input:
             meta = trafilatura.extract_metadata(downloaded)
             title = (meta.title or '') if meta else ''
 
-        return jsonify({
-            'ok':      bool(content),
-            'content': content,
-            'title':   title,
-        })
+        return jsonify({'ok': True, 'content': content, 'title': title})
 
     except Exception as e:
         return jsonify({'ok': False, 'content': '', 'title': '', 'error': str(e)}), 500
