@@ -76,7 +76,7 @@ def extract():
             real_url, downloaded = fetch_url(url)
             if not downloaded:
                 return jsonify({'ok': False, 'content': '', 'title': '',
-                                'error': 'could not fetch URL'})
+                                'error': 'could not fetch URL', 'resolved_url': real_url})
 
         text = trafilatura.extract(
             downloaded,
@@ -102,7 +102,7 @@ def extract():
 
         if not text:
             return jsonify({'ok': False, 'content': '', 'title': '',
-                            'error': 'no content extracted'})
+                            'error': 'no content extracted', 'resolved_url': real_url})
 
         # Wrap plain text paragraphs in <p> tags for WordPress
         paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
