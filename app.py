@@ -1,10 +1,25 @@
 import os
 import re
+import requests
 import trafilatura
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 API_KEY = os.environ.get('API_KEY', '')
+
+BROWSER_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/120.0.0.0 Safari/537.36'
+    ),
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.5',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'DNT': '1',
+    'Connection': 'keep-alive',
+    'Upgrade-Insecure-Requests': '1',
+}
 
 
 def authorized():
@@ -20,6 +35,20 @@ def strip_wrapper(html):
     html = re.sub(r'^\s*<html[^>]*>\s*<body[^>]*>\s*', '', html, flags=re.IGNORECASE)
     html = re.sub(r'\s*</body>\s*</html>\s*$', '', html, flags=re.IGNORECASE)
     return html.strip()
+
+
+def fetch_url(url):
+    """Fetch URL with browser headers, following redirects (handles Google News etc.)."""
+    try:
+        session = requests.Session()
+        r = session.get(url, headers=BROWSER_HEADERS, allow_redirects=True, timeout=20)
+        if r.status_code == 200 and r.text:
+            return r.url, r.text
+    except Exception:
+        pass
+    # Fallback to trafilatura's own fetcher
+    downloaded = trafilatura.fetch_url(url)
+    return url, downloaded
 
 
 @app.route('/health')
@@ -40,19 +69,18 @@ def extract():
         return jsonify({'error': 'url or html required'}), 400
 
     try:
-        # Prefer stored HTML so we don't re-fetch (many news sites block bots).
-        # Fall back to fetching the URL only when no HTML is provided.
         if html_input:
             downloaded = html_input
+            real_url   = url
         else:
-            downloaded = trafilatura.fetch_url(url)
+            real_url, downloaded = fetch_url(url)
             if not downloaded:
                 return jsonify({'ok': False, 'content': '', 'title': '',
                                 'error': 'could not fetch URL'})
 
         content = trafilatura.extract(
             downloaded,
-            url=url or None,
+            url=real_url or None,
             include_formatting=True,
             include_links=False,
             output_format='html',
@@ -62,7 +90,6 @@ def extract():
 
         content = strip_wrapper(content or '')
 
-        # Title: only meaningful when we fetched the URL ourselves.
         title = ''
         if not html_input:
             meta = trafilatura.extract_metadata(downloaded)
